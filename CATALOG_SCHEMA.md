@@ -1,12 +1,13 @@
 # Catalog Schema（`catalog.json`）
 
 `catalog.json` 是插件市场的**索引文件（派生物）**。应用端的「市场面板」读取它，向用户展示
-可安装插件，并据此下载、验签、安装。
+可安装的插件、模板与组件，并据此获取和核验对应内容。
 
 > ⚠️ **不要手改 `catalog.json`**。它是 `tools/generate_catalog.py` 从
-> `plugins/<id>/plugin.yaml`（每个插件一个，唯一元数据源）与
-> `templates/<id>/template.yaml`（每个模板一个）聚合生成的。修改元数据
-> 请编辑对应的 YAML 后运行 `python tools/generate_catalog.py`。
+> 现代 overlay `plugins/<id>/market.yaml`（每个插件一个，正式条目元数据源）与
+> 模板的 `template.yaml` / `market.yaml` 以及组件的 `recipe.json` / `listing.md` 等来源聚合生成的。旧版单文件轨遗留的
+> `plugin.yaml` 仅作历史兼容，不再是现代条目数据源。修改元数据
+> 请按条目类型修改对应来源，再运行 `python tools/generate_catalog.py`。
 > CI（`.github/workflows/validate.yml`）会用 `--check` 校验生成物一致性。
 
 ## 顶层字段
@@ -20,6 +21,7 @@
 | `trust_public_key_ref` | string | 验签公钥引用（相对 registry 基址的路径，本目录 `keys/plugin_trust.pub.pem`；与应用 `plugins.trust_public_key` 是同一把公钥） |
 | `plugins` | array | 已审核插件条目数组 |
 | `templates` | array | 已审核模板条目数组（可为空） |
+| `components` | array | 组件配方条目数组（字段见下文） |
 | `sequence` | int | 单调递增目录版本号（每次生成更新）。客户端防重放：拒绝接受 sequence 回退的 catalog |
 | `tombstones` | array | **可选**（仓库根存在 `tombstones.json` 时输出）。已下架条目 `[{id, removed_at, reason}]`；与现存插件/模板目录冲突会被生成器拒绝（下架条目不得在线）。应用端据此给出"已下架"提示而非静默缺失 |
 | `official_publishers` | array | **必填**（生成器写死来源 `catalog_lib/common.py::OFFICIAL_PUBLISHERS`）。官方认证作者名单 `["starlife", ...]`（维护者 2026-09-22 拍板，首位即维护者本人；新增官方作者在该常量追加）。应用端将条目的 `publisher` 与名单比对：命中即「官方」徽章。★ 名单随 catalog 签名发布、不可篡改；与「已审核」（流程状态，`maintainer_package_signature_file`）是两个独立维度（M5），**非互斥** |
@@ -45,21 +47,21 @@
 | `execution_mode` | string | | `in_process` \| `subprocess`；缺省为 `subprocess`，非法枚举拒绝。`in_process` 需要显式高风险审批 |
 | `domains` | array[string] | | network 权限的域名白名单（随 domains 同机制受门 1 校验） |
 | `input_files` | array[string] | | `files:read` 权限的路径白名单；不得使用旧字段名 `files` |
-| `required_capabilities` | object | | 契约 2 宿主能力最低协议版本，例如 `{"records.page": ">=1"}`；不满足时客户端在执行插件代码前拒载 |
+| `required_capabilities` | object | | **宿主协议**最低版本，例如 `{"records.page": ">=1"}`；不满足时客户端在执行插件代码前拒载。★ 键必须先过 `CAPABILITY_VERSIONS`，写 `ocr.*` 会被当场拒绝 |
+| `requires_components` | array[string] | | **组件能力**需求，例如 `["ocr.paddle"]`；由 `component_capability.check_market()` 判断是否有组件覆盖，未覆盖即拒绝发布。与上一行是两件事：一行是「宿主协议版本」，一行是「要装哪个组件」 |
 | `state_schema_version` | integer | | 插件私有状态 schema，正整数；升级时必须显式迁移，插件版本升级本身不切断状态 |
-| `release_channel` | string | | `stable` \| `beta`；beta 强制 subprocess + 界面标注"测试版" |
 | `dependencies` | array[object] | | `[{name, version, license}]`；空数组合法。门 3 校验声明↔实测导入图双向一致 + 许可白名单 |
-| `review_depth` | string | | `reviewed` \| `signed_only`——质量信号（非安全门禁），GUI 展示，T3 申请时参考 |
-| `gates_evidence` | object | | 门禁证据摘要，包括检查状态、时间戳和 tag 哈希；随 catalog 签名覆盖，供离线审批验证 |
 | `creator_signature_file` / `creator_identity_file` | string | | 旧版单文件创作者签名与公钥身份字段；现代包使用下方整包签名字段 |
 | `creator_fingerprint` | string (hex32) | | **创作者公钥指纹**（由清单的 `author_fingerprint` 生成）。多源聚合的**去重键**是 `(id, creator_fingerprint)`：同一 `id` 从不同指纹出现 ⇒ 双方标冲突交用户判断；缺该字段会退化为 `(id, "")`，把不同创作者的同名插件静默并成一条 |
 | `package_manifest_file` | string | 现代包必填 | 创作者签名的规范整包 manifest 路径 |
 | `creator_package_signature_file` | string | 现代包必填 | 创作者对整包 manifest 的签名 |
 | `maintainer_package_signature_file` | string | 发布态必填 | 维护者对同一 manifest 字节的复签 |
-| `package_manifest_sha256` | string | 现代包必填 | catalog 固定的 manifest SHA-256 |
+| `package_manifest_sha256` | string | 现代包必填 | `package_manifest_file` 所指文件原始字节的 SHA-256，64 个小写十六进制字符，无前缀。该 manifest 的类型、ID 和版本也须与当前条目一致 |
 | `tags` | array[string] | | 标签，便于检索 |
 | `updated_at` | string (date) | | 最近更新日期 |
 | `homepage` | string (URL) | | 插件主页（可选） |
+
+使用统一交付脱敏的插件可声明 `privacy.redact: ">=1"`。宿主按用户策略处理插件提交的数据与证据；记录读取沿用已批准的 `records:read` 能力。
 
 声明式资源与界面权限中，`resources:read` 只访问用户明确授予的不透明目录句柄；
 `surfaces:background` 只控制宿主拥有的背景表面；`render:local` 允许断网本地 HTML 快照；
@@ -86,17 +88,77 @@
 | `package_manifest_file` / `creator_package_signature_file` / `maintainer_package_signature_file` / `package_manifest_sha256` | string | 与插件相同的现代整包双签字段；模板不再使用较弱的旁路信任模型 |
 | `creator_fingerprint` | string (hex32) | 与插件条目**同一语义、同一取值来源**（`author_fingerprint`）；客户端对 `templates` 用同一套 `(id, creator_fingerprint)` 去重键 |
 
-## 清单源（`plugins/<id>/plugin.yaml`）
+## 组件条目字段（`components[]`）
 
-每个插件一个 YAML 文件，是 `catalog.json` 条目的唯一数据源。字段与上表完全一致，
-另外多两个字段（**不**进入 `catalog.json` 条目）：
+组件条目索引的是**配方和上游构件**，不是市场托管的组件包。`recipe_digest`
+用于核对配方；每个构件另有自己的 SHA-256，不能用配方摘要代替。
+
+以下是生成器的契约，不是某次发布的库存统计。要回答“有哪些版本”或“多少条带某字段”，
+以目标版本的 `catalog.json` → `components[]` 为准；同一目录中的各组件可独立升级。
+
+### 每条都输出的字段
+
+| 字段 | 类型 | 来源 | 说明 |
+|------|------|------|------|
+| `id` | string | `recipe.json` 所在目录名 | 组件唯一 ID；重复 ID 被拒绝。条目按 ID 升序列出 |
+| `name` | string | `recipe.description`，为空时回落到 `id` | 展示名，不要求与 ID 不同 |
+| `version` | string | `recipe.version` | 该组件自己的配方版本；不设全目录统一版本 |
+| `publisher` | string | `creator.identity` 中的 `username` 或 `name` | 不能取到有效名称时为 `unknown` |
+| `kind` | string | `recipe.kind`，缺省 `wheel-pack` | 如 `wheel-pack`、`data` 或 `native`；不要从入口猜测 |
+| `recipe_file` | string | 配方相对 registry 根的路径 | 使用 POSIX 分隔符；分类布局为 `components/<分类>/<id>/recipe.json` |
+| `recipe_digest` | string (hex64) | 规范化配方的 SHA-256 | 对 `json.dumps(recipe, sort_keys=True, ensure_ascii=False, separators=(",", ":"))` 的 UTF-8 字节取摘要。仅改 JSON 缩进或对象键顺序不会改变摘要 |
+| `platforms` | array[string] | `recipe.platforms` | 支持平台 |
+| `architectures` | array[string] | `recipe.architectures` | 全局支持的架构 |
+| `python_abi` | array[string] | `recipe.python_abi`，缺省 `[]` | Python ABI 声明，用于下载前的兼容性判断 |
+| `provides` | array[string] | `recipe.provides`，缺省 `[]` | 组件提供的能力，如 `ocr.paddle`；与插件的需求字段 `requires_components` 配对 |
+| `platform_architectures` | object | `recipe.platform_architectures`，缺省 `{}` | 限定某一平台可用的架构子集 |
+| `entry` | object | `recipe.entry` | 按配方声明传递；不要假设纯数据组件也有 `runner` 或 `module` |
+| `artifacts` | array[object] | `recipe.artifacts` | 至少一项，每项有 `sha256` 和 `size`。远程构件（默认）用 `url`，内置构件用 `builtin_path` |
+| `declared_total_bytes` | int | 各构件 `size` 求和，未声明的大小按 0 计 | 用于展示已声明的下载体积 |
+| `description_file` | string | 同目录的 `listing.md` | 功能说明相对路径；缺少文件或其摘要与 manifest 声明不符时拒绝生成 |
+| `package_manifest_file` | string | 同目录的 `package.manifest.json` | 记录说明文件摘要的整包 manifest 路径；不能缺失 |
+
+### 展示用派生字段（每条都输出）
+
+| 字段 | 类型 | 来源 | 说明 |
+|------|------|------|------|
+| `summary` | string | `listing.md` 首个 H1 后的首段正文，连续行按空格合并 | B4-8 派生。没有标题或可用正文时拒绝生成，不以引擎名补位 |
+| `category` | string | `recipe_file` 中紧随 `components/` 的分类目录，例如 `components/convert/roman/recipe.json` → `convert` | B4-8 派生。仅用于展示与检索，不是 `entry.engine`；扁平路径缺分类时拒绝生成 |
+
+摘要与分类只依赖内容和路径。生成器不为组件写入 `updated_at`，也不以文件 mtime 或 Git 时间伪造更新时间。
+
+### 条件输出字段
+
+| 字段 | 类型 | 出现条件 | 说明 |
+|------|------|------|------|
+| `creator_package_signature_file` | string | 存在 `package.manifest.creator.sig` | 创作者对整包 manifest 的签名 |
+| `creator_identity_file` | string | 存在 `creator.identity` | 创作者身份文件 |
+| `creator_signature_file` | string | 存在 `creator.sig` | 兼容旧版的单文件签名 |
+| `deprecated` | string 或 object | 配方声明停更 | 原因及可选替代项；见文末「停更及替代指引」 |
+
+不要从可选文件是否被索引，推断组件具备插件条目的所有签名字段。
+例如组件条目不输出 `maintainer_package_signature_file` 或 `package_manifest_sha256`。
+
+### 维护时查哪里
+
+- 聚合和字段来源：`tools/catalog_lib/build.py::_entry_from_component_recipe`；摘要、分类及说明文件摘要校验：`tools/catalog_lib/listing.py`。
+- `tools/generate_catalog.py --check` 比对生成目录与已提交目录；`.github/workflows/components-runnable.yml` 检验构件与运行行为。前者不能代替装配，后者不能代替目录比对。
+- `tools/check_component_recipes.py` 负责配方自洽性；主仓对应检查在 `OmniCrawler/tools/gates/check_component_recipes.py`。更改仓库根的本文档不需要改动配方、签名或目录。
+
+## 清单源（`plugins/<id>/market.yaml` overlay）
+
+现代正式条目每个插件一个 `market.yaml` overlay，是 `catalog.json` 条目的市场侧数据源；
+创作者签名载荷（`package.manifest.json` + `plugin.py` 内 `PLUGIN_METADATA`）保持原字节，
+overlay 只承载市场展示与审核状态字段。字段与上表一致，另外两个键**不**进入
+`catalog.json` 条目：
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `author_fingerprint` | string | ✓ | 发布者公钥指纹（SHA-256 前 16 字节 hex），必须与 `authors/` 中该发布者的记录一致 |
-| `permissions` | array[string] | ✓ | 同 catalog 条目 |
+| `files` | array[string] | | 扫描期允许列表元数据，不进入条目 |
 
-生成器会拒绝清单中的未知字段（防止拼写错误静默丢弃）。
+旧版单文件轨遗留的 `plugin.yaml` 仅作历史兼容；生成器会拒绝 overlay 中的未知字段
+（防止拼写错误静默丢弃）。
 
 ### 作者记录（`authors/<market_handle>.yaml`）
 
@@ -142,3 +204,12 @@
   并在市场面板标记该条目不可信。
 - 撤销：生态注册表 `EcosystemRegistry.revoke(package_id, version, advisory)` 记录撤回；
   重新生成 catalog 时把被撤回条目移除或标记。
+
+## 停更及替代指引
+
+插件、模板、组件可声明 `deprecated`：接受非空原因字符串（旧格式），或
+`{reason: 非空原因, replacement: 可选条目 ID}`。替代 ID 必须指向同一目录内已存在的
+同类条目，不可引用自己或形成循环。组件从 recipe 投影，模板从市场 overlay
+或兼容的 template 元数据块投影。停更不等于吊销，不改变已有任务，也不自动迁移。
+
+若接替条目当前版本已吊销、整项已吊销或已被墓碑移除，目录只保留停更原因，不再推荐该接替条目；这不阻止有效的吊销信息发布。旧模板或市场覆盖表中的 `deprecated: false` 表示未停更。

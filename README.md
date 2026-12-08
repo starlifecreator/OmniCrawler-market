@@ -111,7 +111,11 @@ plugin-folder/
 4. 选择投稿市场，检查公开文件、权限、域名、依赖和数据来源；
 5. 明确接受 DCO，创建带 `Signed-off-by` 的 Draft PR；
 6. PR 只能修改对应的 `submissions/` 路径；
-7. CI 进行签名、哈希、路径、AST/YAML、依赖、许可、凭据泄漏和 DCO 静态检查；
+7. CI 静态检查：schema 策略双侧对齐、catalog 一致性与签名、投稿包签名/哈希/文件集合/
+   身份交叉核对、门 1（权限-域名/文件-输入文件/subprocess 隔离声明）、门 3（依赖↔实测
+   导入图双向一致、依赖与载荷许可白名单）、凭据与危险模式扫描、发现页转义/路径回归、
+   工具链 pytest 负样例、DCO 与发布门禁。CI **不执行投稿代码、不做联网 CVE 漏洞扫描**，
+   动态行为仍由第 8 步人工隔离复核兜底；
 8. 维护者人工审核固定 manifest 哈希，必要时在一次性隔离环境动态测试；
 9. 维护者复签同一份 manifest，生成正式目录、市场 overlay、作者记录和已签名 catalog。
 
@@ -152,8 +156,25 @@ plugin-folder/
 - 审核和复签成功后，市场 overlay 才指向新版本；
 - 同版本覆盖、降级和换密钥接管均被拒绝。
 
+## 浏览和核对发现页
+
+- 列表支持组合筛选、标签计数和键盘跳到第一条结果。从详情返回时会恢复筛选与搜索。
+- 详情列出条目声明的访问域名和审核证据。缺少证据索引时，页面会明确提示。
+- 维护者可运行 `python tools/check_discovery_page.py` 复核网页，运行 `python tools/generate_catalog.py --check` 核对目录和签名。源码变更见 [生态变更日志](CHANGELOG.md)，旧文档见 [归档](archive/2026-12-07-document-refresh/INDEX.md)。
+
 ## 自建镜像与离线使用
 
 把整个目录复制到目标仓库或静态服务，并将应用的 `plugins.catalog_url` 指向新基址即可。
 离线发行版可以使用内置快照。客户端仍须验证原始 catalog 和包签名，并拒绝 catalog sequence
 或可信时间回退。镜像方不得用自己的签名替换原签名来冒充原市场。
+
+在干净的本地市场副本上，可将快照导出到仓库外的新目录或空目录，再断网复核。不会覆盖或合并已有快照：
+
+```bash
+python tools/snapshot_catalog.py export --dest ../market-snapshot
+python tools/snapshot_catalog.py verify --snapshot ../market-snapshot
+```
+
+除了插件和模板，快照也携带组件配方、说明、包清单及其声明的文件，并保留已有的本地锁文件和维护者签名。
+它不会下载配方里的上游 wheel 或数据文件。`verify` 校验目录签名、新鲜度策略和索引所指组件本地文件是否存在，
+不替代安装时的整包验签、构件哈希校验，也不证明组件已能离线运行。旧快照若提示缺少组件文件，请从完整副本重新导出。

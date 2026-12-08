@@ -17,6 +17,20 @@ from .signing import *
 from .tombstones import *
 
 
+def _existing_catalog_sequence(registry: Path) -> int | None:
+    """P3-2：读取磁盘 catalog.json 持久序列号；缺失/损坏/非法返回 None。"""
+    existing_path = registry / "catalog.json"
+    if existing_path.is_file():
+        try:
+            existing_catalog = json.loads(existing_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return None
+        value = existing_catalog.get("sequence")
+        if isinstance(value, int) and value > 0:
+            return value
+    return None
+
+
 def check(
     registry: Path,
     *,
@@ -30,7 +44,11 @@ def check(
     --prev-catalog 或 git 历史中的上一版 catalog.json。
     """
     try:
-        catalog = build_catalog(registry)
+        # P3-2：--check 复用磁盘既有序列号，使一致性比对纳入 sequence 而不误报。
+        # ★ B2-2：先清空缺口台账 —— check() 会被反复调用（本地循环、测试），
+        #   不清空会让上一轮的缺口混进这一轮，报告里出现重复条目。
+        HOST_OPERATION_GAPS.clear()
+        catalog = build_catalog(registry, sequence=_existing_catalog_sequence(registry))
         _check_consistency(registry, catalog)
         gate4_warnings = _check_version_rules(
             registry, catalog, _load_prev_catalog(registry, prev_catalog)
@@ -39,13 +57,21 @@ def check(
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"FAIL registry: {exc}")
         return 1
+    # B2-2：宿主操作名覆盖缺口（**已发布**插件，warning 级）—— 整批输出，不 fail-fast。
+    # 目录 warning 与投稿 error 共用 compare_host_operations；二者均未运行插件。
+    # 见 schema.HOST_OPERATION_GAPS 的说明。
+    for gap in HOST_OPERATION_GAPS:
+        print(f"  ! 宿主操作名缺口: {gap}")
     for warning in gate4_warnings:
         print(f"  ! {warning}")
     for warning in warnings:
         print(f"  ! {warning}")
     plugins = len(catalog["plugins"])
     templates = len(catalog["templates"])
-    print(f"OK registry: {plugins} 个插件 + {templates} 个模板清单一致，签名校验完成")
+    print(
+        f"OK registry: {plugins} 个插件 + {templates} 个模板清单一致，签名校验完成；"
+        f"已发布插件宿主操作静态警告 {len(HOST_OPERATION_GAPS)} 条"
+    )
     return 0
 
 
@@ -57,7 +83,8 @@ def publish_check(
 ) -> int:
     """Strict main-branch invariant: every visible item is distributable."""
     try:
-        catalog = build_catalog(registry)
+        # P3-2：发布门禁只读校验，复用磁盘既有序列号，避免一致性比对误报漂移。
+        catalog = build_catalog(registry, sequence=_existing_catalog_sequence(registry))
         _check_consistency(registry, catalog)
         _check_version_rules(registry, catalog, _load_prev_catalog(registry, prev_catalog))
         _verify_signatures(
@@ -66,6 +93,8 @@ def publish_check(
             trust_source,
             require_maintainer=True,
         )
+        # P1-3：versions/** 历史版本独立签名包全量复核，不只覆盖 catalog 当前条目。
+        verify_historical_versions(registry, trust_source, require_maintainer=True)
         _verify_catalog_signature(registry, trust_source)
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"FAIL publish: {exc}")

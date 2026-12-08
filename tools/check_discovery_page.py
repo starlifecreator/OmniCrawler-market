@@ -36,8 +36,9 @@ from pathlib import Path
 _REGISTRY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REGISTRY / "tools"))
 
-import generate_discovery_page as page  # noqa: E402
-from generate_discovery_page import build_site, main as generate_main, markdown_to_html  # noqa: E402
+import generate_discovery_page as page
+from generate_discovery_page import build_site, markdown_to_html
+from generate_discovery_page import main as generate_main
 
 _TRUST_ROOT = _REGISTRY / "keys" / "plugin_trust.pub.pem"
 
@@ -117,6 +118,32 @@ _HOSTILE = {
             "description_file": "templates/evil/listing.md",
         }
     ],
+    "components": [
+        {
+            "id": "evil-component",
+            "name": '组件 <script>alert(11)</script>',
+            "version": "1.0.0",
+            "publisher": 'unknown"><svg/onload=alert(12)>',
+            "recipe_file": "components/evil-component/recipe.json",
+            "recipe_digest": "c" * 64,
+            "platforms": ["windows", "<script>alert(13)</script>"],
+            "architectures": ["x86_64"],
+            "entry": {
+                "path": "tessdata/evil.traineddata",
+                "protocol": "ocr-file-v1",
+                "engine": '<img src=x onerror=alert(14)>',
+            },
+            "artifacts": [
+                {
+                    "url": 'https://evil.example/a"><script>alert(15)</script>',
+                    "sha256": "d" * 64,
+                    "size": 1024,
+                }
+            ],
+            "declared_total_bytes": 1024,
+            "description_file": "components/evil-component/listing.md",
+        }
+    ],
     "tombstones": [
         {"id": "<script>alert(9)</script>", "removed_at": "2026-01-01", "reason": "<img src=x onerror=alert(10)>"}
     ],
@@ -189,6 +216,20 @@ def check_markdown() -> list[str]:
         problems.append("Markdown 渲染把 javascript: 变成了可点击链接")
     if "javascript:alert(2)" not in rendered:
         problems.append("非 http(s) 链接应以纯文本保留（既不可点击、也不得丢失信息）")
+    citations = markdown_to_html(
+        "[Crossref API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)\n"
+        "[Hacker News API](https://github.com/HackerNews/API)\n"
+        "[联系作者](mailto:example@example.invalid)"
+    )
+    for label, url in (
+        ("Crossref API", "https://www.crossref.org/documentation/retrieve-metadata/rest-api/"),
+        ("Hacker News API", "https://github.com/HackerNews/API"),
+        ("联系作者", "mailto:example@example.invalid"),
+    ):
+        if label not in citations or url not in citations:
+            problems.append(f"说明丢失纯文本出处：{label}")
+    if "<a " in citations or "href=" in citations:
+        problems.append("说明中的站外出处不应生成可点击链接")
     if markdown_to_html("").strip():
         problems.append("空说明文档应渲染为空内容（由调用方给出「未提供说明文档」提示）")
     return problems
@@ -198,7 +239,10 @@ def check_structure(catalog: dict, pages: dict[str, str]) -> list[str]:
     problems = []
     plugins = catalog.get("plugins") or []
     templates = catalog.get("templates") or []
-    expected = {"index.html", "catalog.html"} | {f"{entry['id']}.html" for entry in plugins + templates}
+    components = catalog.get("components") or []
+    expected = {"index.html", "catalog.html"} | {
+        f"{entry['id']}.html" for entry in plugins + templates + components
+    }
     missing = sorted(expected - set(pages))
     unexpected = sorted(set(pages) - expected)
     if missing:
@@ -206,7 +250,7 @@ def check_structure(catalog: dict, pages: dict[str, str]) -> list[str]:
     if unexpected:
         problems.append(f"多出预期外的页面：{unexpected}")
     list_page = pages.get("catalog.html", "")
-    for kind, entries in (("plugin", plugins), ("template", templates)):
+    for kind, entries in (("plugin", plugins), ("template", templates), ("component", components)):
         actual = list_page.count(f'<article class="card" data-kind="{kind}"')
         if actual != len(entries):
             problems.append(f"列表页 {kind} 卡片数 {actual} != 目录条目数 {len(entries)}")
@@ -386,7 +430,9 @@ def main() -> int:
         return 1
     print(
         "OK discovery page: 转义/结构/链接/零外部子资源/站点资产/确定性/M5 语义/id 路径/fail-closed 全部通过"
-        f"（{len(pages)} 页；插件 {len(catalog.get('plugins') or [])}，模板 {len(catalog.get('templates') or [])}）"
+        f"（{len(pages)} 页；插件 {len(catalog.get('plugins') or [])}，"
+        f"模板 {len(catalog.get('templates') or [])}，"
+        f"组件 {len(catalog.get('components') or [])}）"
     )
     return 0
 

@@ -1,0 +1,10 @@
+{
+  "_comment": "依赖闭包快照（工具生成，勿手改）：改配方后请重新运行 component_deps_lock.py",
+  "recipe_digest": "369366dc1dc128a171fb6ef1fbf9a8ef103ad0c2c8ba26534975008cd6d7a84a",
+  "python_version": "3.13",
+  "packages": [
+    "holidays",
+    "python-dateutil",
+    "tzdata"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "_comment": "依赖闭包快照（工具生成，勿手改）：改配方后请重新运行 component_deps_lock.py",
+  "recipe_digest": "2805b6e756b13c7ea3c4a1e7dcf7ad07127c04e8fd059922fd7940ae5cd73bf8",
+  "python_version": "3.13",
+  "packages": [
+    "phonenumbers"
+  ]
+}

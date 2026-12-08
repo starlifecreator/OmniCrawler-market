@@ -1,0 +1,21 @@
+{
+  "_comment": "依赖闭包快照（工具生成，勿手改）：改配方后请重新运行 component_deps_lock.py",
+  "recipe_digest": "a0315687101be17873c8b216421db90527505676ffc37d74865ba19a0f3be95b",
+  "python_version": "3.13",
+  "packages": [
+    "colorama",
+    "flatbuffers",
+    "numpy",
+    "onnxruntime",
+    "opencv-python",
+    "packaging",
+    "pillow",
+    "protobuf",
+    "pyclipper",
+    "pyyaml",
+    "rapidocr-onnxruntime",
+    "shapely",
+    "six",
+    "tqdm"
+  ]
+}
